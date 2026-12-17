@@ -40,10 +40,10 @@ struct PeepholeContext : InstPassBase
     /// default the cast folds to `m`; under the column-major default it becomes
     /// `MakeArray(cast(m[0]), cast(m[1]))`, or a loop for a long or non-literal length. It waits
     /// while a layout is unresolved, so a cast that later folds away never copies the array.
-    /// `getDataType()` drops the `@ConstExpr` rate of a cast of a constant array.
     IRInst* tryLowerArrayToArrayCast(IRBuilder& builder, IRInst* cast)
     {
         auto value = cast->getOperand(0);
+        // A cast of a constant array is typed `@ConstExpr T[N]`; `getDataType()` drops the rate.
         auto fromArrayType = as<IRArrayType>(value->getDataType());
         auto toArrayType = as<IRArrayType>(cast->getDataType());
         if (!fromArrayType || !toArrayType || hasUnresolvedMatrixLayout(fromArrayType) ||
