@@ -235,6 +235,10 @@ IRType* getVectorOrCoopMatrixElementType(IRType* type);
 // If `type` is a matrix, returns its element type. Otherwise, return `type`.
 IRType* getMatrixElementType(IRType* type);
 
+/// Return whether `type` is a matrix type, or an array of them, whose layout is not yet a concrete
+/// row- or column-major value: `Unknown` before `specializeMatrixLayout`, or a generic parameter.
+bool hasUnresolvedMatrixLayout(IRType* type);
+
 /// Return whether `inst` may inspect operand types but cannot observe operand runtime values.
 ///
 /// A value-use analysis may ignore these instructions without treating their operands as read.

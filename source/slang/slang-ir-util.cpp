@@ -316,6 +316,15 @@ IRType* getMatrixElementType(IRType* type)
     return type;
 }
 
+bool hasUnresolvedMatrixLayout(IRType* type)
+{
+    auto matrixType = as<IRMatrixType>(unwrapArray(type));
+    if (!matrixType)
+        return false;
+    auto layout = as<IRIntLit>(matrixType->getLayout());
+    return !layout || layout->getValue() == SLANG_MATRIX_LAYOUT_MODE_UNKNOWN;
+}
+
 Dictionary<IRInst*, IRInst*> buildInterfaceRequirementDict(IRInterfaceType* interfaceType)
 {
     Dictionary<IRInst*, IRInst*> result;

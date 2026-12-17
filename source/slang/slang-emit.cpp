@@ -656,12 +656,8 @@ void calcRequiredLoweringPassSet(
     case kIROp_MatrixType:
         // An `Unknown` layout needs the pass. So does `Unknown` passed as a generic argument,
         // which this scan cannot recognize, so a generic (non-literal) layout requests it too.
-        if (auto matrixType = as<IRMatrixType>(inst))
-        {
-            auto layout = as<IRIntLit>(matrixType->getLayout());
-            if (!layout || layout->getValue() == SLANG_MATRIX_LAYOUT_MODE_UNKNOWN)
-                result.unresolvedMatrixLayout = true;
-        }
+        if (hasUnresolvedMatrixLayout(as<IRMatrixType>(inst)))
+            result.unresolvedMatrixLayout = true;
         break;
     }
     if (!result.generics || !result.existentialTypeLayout)
