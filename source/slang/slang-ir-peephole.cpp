@@ -32,6 +32,85 @@ struct PeepholeContext : InstPassBase
             inst->removeAndDeallocate();
     }
 
+    /// Lower `cast`, a `BuiltinCast` between two sized arrays of the same length, to its operand
+    /// when the types agree, or else to a cast of each element; returns null when it must wait.
+    ///
+    /// Consider `float4x4 x[2] = m;` with `row_major float4x4 m[2]`: the front end casts
+    /// `matrix<float,4,4,RowMajor>[2]` to `matrix<float,4,4,Unknown>[2]`. Under the row-major
+    /// default the cast folds to `m`; under the column-major default it becomes
+    /// `MakeArray(cast(m[0]), cast(m[1]))`, or a loop for a long or non-literal length. It waits
+    /// while a layout is unresolved, so a cast that later folds away never copies the array.
+    /// `getDataType()` drops the `@ConstExpr` rate of a cast of a constant array.
+    IRInst* tryLowerArrayToArrayCast(IRBuilder& builder, IRInst* cast)
+    {
+        auto value = cast->getOperand(0);
+        auto fromArrayType = as<IRArrayType>(value->getDataType());
+        auto toArrayType = as<IRArrayType>(cast->getDataType());
+        if (!fromArrayType || !toArrayType || hasUnresolvedMatrixLayout(fromArrayType) ||
+            hasUnresolvedMatrixLayout(toArrayType))
+            return nullptr;
+
+        if (isTypeEqual(fromArrayType, toArrayType))
+            return value;
+
+        auto count = fromArrayType->getElementCount();
+        if (count != toArrayType->getElementCount())
+            return nullptr;
+
+        auto countLit = as<IRIntLit>(count);
+        if (countLit && countLit->getValue() <= kMaxArrayCastElementsToUnroll)
+        {
+            List<IRInst*> elements;
+            for (IRIntegerValue i = 0; i < countLit->getValue(); ++i)
+            {
+                auto element = builder.emitElementExtract(value, i);
+                elements.add(builder.emitCast(toArrayType->getElementType(), element));
+            }
+            return builder.emitMakeArray(
+                toArrayType,
+                (UInt)elements.getCount(),
+                elements.getBuffer());
+        }
+
+        // A length that depends on a generic parameter becomes a literal after specialization.
+        if (isInGeneric)
+            return nullptr;
+        auto func = createArrayCastFunc(fromArrayType, toArrayType);
+        return builder.emitCallInst(toArrayType, func, 1, &value);
+    }
+
+    static const IRIntegerValue kMaxArrayCastElementsToUnroll = 16;
+
+    /// Create a function that casts its array argument to `toArrayType` one element at a time.
+    IRFunc* createArrayCastFunc(IRArrayType* fromArrayType, IRArrayType* toArrayType)
+    {
+        IRBuilder builder(module);
+        builder.setInsertInto(module->getModuleInst());
+        auto func = builder.createFunc();
+        func->setFullType(builder.getFuncType(1, (IRType**)&fromArrayType, toArrayType));
+        builder.addNameHintDecoration(func, UnownedStringSlice("castArray"));
+        builder.setInsertInto(func);
+        builder.emitBlock();
+        auto param = builder.emitParam(fromArrayType);
+        auto result = builder.emitVar(toArrayType);
+        IRBlock* loopBodyBlock;
+        IRBlock* loopBreakBlock;
+        auto index = emitLoopBlocks(
+            &builder,
+            builder.getIntValue(builder.getIntType(), 0),
+            builder.emitCast(builder.getIntType(), fromArrayType->getElementCount()),
+            loopBodyBlock,
+            loopBreakBlock);
+        builder.setInsertBefore(loopBodyBlock->getFirstOrdinaryInst());
+        auto element = builder.emitElementExtract(param, index);
+        builder.emitStore(
+            builder.emitElementAddress(result, index),
+            builder.emitCast(toArrayType->getElementType(), element));
+        builder.setInsertInto(loopBreakBlock);
+        builder.emitReturn(builder.emitLoad(result));
+        return func;
+    }
+
     bool tryFoldElementExtractFromUpdateInst(IRInst* inst)
     {
         bool isAccessChainEqual = false;
@@ -1530,6 +1609,12 @@ struct PeepholeContext : InstPassBase
                                     changed = true;
                                 }
                             }
+                        }
+                        else if (auto newInst = tryLowerArrayToArrayCast(builder, inst))
+                        {
+                            inst->replaceUsesWith(newInst);
+                            maybeRemoveOldInst(inst);
+                            changed = true;
                         }
                     }
                 }
